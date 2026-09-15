@@ -1,8 +1,8 @@
-# Model-as-Source Development v0.1
+# Model-as-Source Development v0.2
 
 A methodology for building software where a formal model, not the code, is the source of truth. The code is derived from the model and proved to refine it; invariants are stated and machine-checked on the model; the parts of the chain that cannot be made formal are named explicitly rather than left implicit.
 
-This document describes the methodology in general. A worked example (Tetris, specified in Rocq, implemented in JavaScript by this method) is at [https://github.com/jskri/formal-tetris](https://github.com/jskri/formal-tetris).
+This document describes the methodology in general. A worked example (Tetris, specified in Rocq, independently implemented in Rust and JavaScript by this method) is at [https://github.com/jskri/formal-tetris](https://github.com/jskri/formal-tetris).
 
 ## The central idea
 
@@ -17,7 +17,7 @@ This approach is in the tradition of classical engineering and has a skeleton in
 3. Derive an implementation from the specification.
 4. Check the conformance of the implementation to the specification.
 
-The rest of this document explains what each step means, why each component is present, and what is gained. Examples are drawn from a Tetris implementation built this way, with formal models in Rocq and a JavaScript implementation derived from them. Tetris is used to illustrate, not because the method is specific to games.
+The rest of this document explains what each step means, why each component is present, and what is gained. Examples are drawn from a Tetris game built this way, with formal models in Rocq and Rust and JavaScript implementations derived from them. Tetris is used to illustrate, not because the method is specific to games.
 
 ## The approach is continuous: choose how far you go
 
@@ -101,7 +101,7 @@ When writing `implementation.md`, the typical questions to consider in the targe
 * If the generated code is imperative, does the order of assignments respect the data dependencies?
 * And others, depending on the language: termination, behavior at the boundaries the model does not cover, concurrency, floating point.
 
-Each of these has a different answer per language, which is exactly why they belong in `implementation.md` and not in the model. JavaScript is a sharp case, because it has no integer type at all: every number is an IEEE-754 double, exact only below 2^53. So the question is not "does an integer wrap" but "is this value still an exact integer." In the Tetris implementation the incremented fields (score, total cleared lines) could in principle leave the exact range, so they saturate at the maximum safe integer through a `capAdd` helper. Overflow is not expected during real play, but a proof obligation cannot appeal to "unreachable in practice": it has to hold for all inputs, so the case must be handled to keep the refinement total. `implementation.md` records the decision and its consequence (saturation preserves monotonicity but drops the strict-increase property once the cap is reached).
+Each of these has a different answer per language, which is exactly why they belong in `implementation.md` and not in the model. JavaScript is a sharp case, because it has no integer type at all: every number is an IEEE-754 double, exact only below 2^53. So the question is not "does an integer wrap" but "is this value still an exact integer." In the JavaScript implementation the incremented fields (score, total cleared lines) could in principle leave the exact range, so they saturate at the maximum safe integer through a `capAdd` helper. Overflow is not expected during real play, but a proof obligation cannot appeal to "unreachable in practice": it has to hold for all inputs, so the case must be handled to keep the refinement total. `implementation.md` records the decision and its consequence (saturation preserves monotonicity but drops the strict-increase property once the cap is reached).
 
 Note that `implementation.md` is not purely about *how* the code is written. A few of its choices (the saturating cap is one) can change the behavior specified by the model at the boundary. It is closer to "compilation flags plus a documented list of implementation-defined behaviors" than to flags alone.
 
@@ -114,7 +114,7 @@ Note that `implementation.md` is not purely about *how* the code is written. A f
 
 In practice the second condition is handled by mapping the code's events to the model's events, which is sufficient as long as the state mapping commutes with the transitions (apply a code step then map, equals map then apply the mapped model step).
 
-Under that mapping, `proofs.md` discharges the per-construct obligations: for instance with Tetris second model's implementation, the ordering of the in-place assignments in `fixPiece` (the model's simultaneous update becomes a sequential one, and the order must respect the data dependencies), the mapping of natural-number subtraction to a clamped `Math.max(0, a-b)`, the correctness of the saturating-add helper, and so on.
+Under that mapping, `proofs.md` discharges the per-construct obligations: for instance with the JavaScript implementation of Tetris' second model, the ordering of the in-place assignments in `fixPiece` (the model's simultaneous update becomes a sequential one, and the order must respect the data dependencies), the mapping of natural-number subtraction to a clamped `Math.max(0, a-b)`, the correctness of the saturating-add helper, and so on.
 
 Two properties of `proofs.md` matter.
 
@@ -173,7 +173,7 @@ The wider optimization space puts more weight on the model's notion of "observab
 
 ## One model, many languages
 
-Because the language-specific decisions live entirely in `implementation.md` and `proofs.md`, the same model can target different languages. Keep the model, write a different `implementation.md`, and generate code in OCaml, C++, Rust, or another language instead of JavaScript. This is the structure of a retargetable compiler: one frontend (the model), many backends (one `implementation.md` per language), each emitting code plus a refinement proof for that language.
+Because the language-specific decisions live entirely in `implementation.md` and `proofs.md`, the same model can target different languages. In the Tetris example, the same model independently targets Rust and JavaScript, but any other languages would be possible. This is the structure of a retargetable compiler: one frontend (the model), many backends (one `implementation.md` per language), each emitting code plus a refinement proof for that language.
 
 This separates cleanly what is language-invariant from what is language-specific:
 
@@ -184,7 +184,7 @@ The implementation-concern checklist from earlier (bounded integers, overflow, v
 
 The real limiting factor is the LLM's proficiency in the target language, and specifically its command of the language's *semantics*, not just its syntax. Ubiquitous languages like JavaScript or Python are well represented, so the subtle points the proof must address are within reach. An obscure language (say ATS) is problematic, and the failure mode is the dangerous one: not "cannot produce syntax" but "cannot produce a correct refinement argument," which corrupts the certificate.
 
-Different targets can resolve the model's unspecified points differently, and legitimately. The saturating cap is a JavaScript-specific resolution of an overflow behavior the model left open; a Rust target might resolve the same point with checked arithmetic that panics, or a wider integer type, or a bignum. So two backends can be observably different while both refining the model, agreeing on everything the model observes and diverging only where it is silent.
+Different targets can resolve the model's unspecified points differently, and legitimately. For instance, the Tetris model leaves the main grid's dimensions loosely specified: only constants plus minimal axioms, such as a greater-than-zero requirement. The model does so because the exact dimensions are not central to the core mechanics it is tasked to describe. Consequently, two implementations could legitimately pick different dimensions and both still refine the model. More generally, two implementations (in the same language or not) can be observably different while both refining the model, agreeing on everything the model observes and diverging only where it is silent.
 
 This is not a problem to be mitigated. It is the method working as designed: you cannot complain about what you did not specify. If cross-target divergence at some point matters, the fix is to tighten the model so that it observes the thing you want consistent, which pushes the decision back to the single shared frontend rather than coordinating the backends. Resolving it at the backend level would quietly relocate authority away from the model and into a negotiation between `implementation.md` files, which is the inversion-breaking move the whole method exists to prevent. The only sanctioned place to resolve an unspecified behavior is the model.
 
@@ -217,9 +217,9 @@ A model makes global invariants expressible; expressibility makes violations det
 
 Is this overkill for Tetris? For a game, in isolation, perhaps. But the work is a methodological proof-of-concept, and the value of a proof-of-concept is to apply the method to a real, tangible, non-mathematical example that a reader can grasp immediately.
 
-Two things should temper the "overkill" reaction. First, Tetris is deceptively simple. The rules fit on a page, but getting them exactly right (combo counting, wall kick rotations, garbage in multiplayer mode) is not trivial, and the method found a real bug in the specification during this project. Second, the full requirements addressed by the complete tower (hard drop, ghost piece, hold, preview, randomizer, wall kicks) are where the method's scaling argument and its handling of fiddly, error-prone features are exercised.
+Three things should temper the "overkill" reaction. First, Tetris is deceptively simple. The rules fit on a page, but getting them exactly right (combo counting, wall kick rotations, garbage in multiplayer mode) is not trivial, and the method found a real bug in the specification during this project. Second, the full requirements addressed by the complete tower (hard drop, ghost piece, hold, preview, randomizer, wall kicks) are where the method's scaling argument and its handling of fiddly, error-prone features are exercised. Third, the model has been independently retargeted to two languages, Rust and JavaScript, which is the concrete test of the method's central retargetability claim, not just an assertion of it.
 
-There is also a limit to what a proof-of-concept on a game can show. The method's cost is front-loaded (requirements, model, invariants, refinement proofs, much of it before there is running code), though the "generate early" practice mitigates this by producing running code well before the proofs are complete. The clearest return is immediate rather than delayed: the system works on arrival, and you know why it works, because the invariants are proved. This is the opposite of the usual paradigm, where you quickly get something that mostly works and then spend a long time making it converge toward something that works, often without ever quite arriving. Here you reach a working system and have the reason it works in hand. There is a further return over the maintenance lifetime (invariants catch regressions, the model makes the blast radius of a change visible, a refinement boundary localizes a feature), but the immediate return (correctness on arrival, and the predictability that comes with it) is what a proof-of-concept on a small system can already show.
+There is also a limit to what a proof-of-concept on a game can show. The method's cost is front-loaded (requirements, model, invariants, refinement proofs, much of it before there is running code), though the "generate early" practice mitigates this by producing running code well before the proofs are complete. The clearest return is immediate rather than delayed: the system works on arrival, and you know why it works, because the invariants are proved on the model, and the code is informally proved to refine it. This is the opposite of the usual paradigm, where you quickly get something that mostly works and then spend a long time making it converge toward something that works, often without ever quite arriving. Here you reach a working system and have the reason it works in hand. There is a further return over the maintenance lifetime (invariants catch regressions, the model makes the blast radius of a change visible, a refinement boundary localizes a feature), but the immediate return (correctness on arrival, and the predictability that comes with it) is what a proof-of-concept on a small system can already show.
 
 ## Inspirations
 
